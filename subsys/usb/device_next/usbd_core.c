@@ -146,6 +146,15 @@ static int event_handler_bus_reset(struct usbd_context *const uds_ctx)
 
 	uds_ctx->status.rwup = false;
 
+	if (usbd_is_enabled(uds_ctx) &&
+	    udc_ep_queue_is_empty(uds_ctx->dev, USB_CONTROL_EP_OUT)) {
+		ret = usbd_init_control_pipe(uds_ctx, true);
+		if (ret != 0) {
+			LOG_ERR("Failed to arm SETUP after bus reset");
+			return ret;
+		}
+	}
+
 	return 0;
 }
 

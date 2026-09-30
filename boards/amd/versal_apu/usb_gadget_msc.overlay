@@ -1,0 +1,35 @@
+/*
+ * RFC overlay: DWC3 USB gadget (Mass Storage via usbd_msc).
+ *
+ * Conflicts with usb_host.overlay on the same ``core`` MMIO — use one role per
+ * build. Requires UDC_DWC3 + gadget EP implementation (see patches/usb-gadget-dwc3-rfc/).
+ *
+ * Application: samples/subsys/usb/mass with CONFIG_USBD_MSC_CLASS and
+ * USBD_DEFINE_MSC_LUN(..., "RAM", ...) matching disk-name below.
+ *
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+
+/ {
+	ramdisk0 {
+		compatible = "zephyr,ram-disk";
+		disk-name = "RAM";
+		sector-size = <512>;
+		sector-count = <192>;
+	};
+};
+
+&soc {
+	zephyr_udc0: usb_gadget@fe200000 {
+		compatible = "snps,dwc3-udc";
+		reg = <0x00 0xfe200000 0x00 0x10000>,
+		      <0x00 0xff9d0000 0x00 0x100>;
+		reg-names = "core", "usb2_wrapper";
+		interrupts = <GIC_SPI 22 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+		maximum-speed = "high-speed";
+		status = "okay";
+	};
+};

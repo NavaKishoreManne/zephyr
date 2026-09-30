@@ -5,7 +5,15 @@ zephyr_library()
 
 zephyr_library_sources(udc_common.c)
 zephyr_library_include_directories(${ZEPHYR_BASE}/drivers/usb/common/)
+zephyr_library_include_directories(${ZEPHYR_BASE}/drivers/usb/uhc/)
 
+zephyr_library_sources_ifdef(CONFIG_UDC_DWC3 udc_dwc3.c)
+zephyr_library_sources_ifdef(CONFIG_UDC_DWC3
+  ../uhc/dwc3_core.c
+  ../uhc/dwc3_gadget.c
+  ../uhc/dwc3_gadget_ep.c
+  ../uhc/dwc3_xilinx.c
+)
 zephyr_library_sources_ifdef(CONFIG_UDC_DWC2 udc_dwc2.c)
 zephyr_library_sources_ifdef(CONFIG_UDC_NRF udc_nrf.c)
 zephyr_library_sources_ifdef(CONFIG_UDC_KINETIS udc_kinetis.c)

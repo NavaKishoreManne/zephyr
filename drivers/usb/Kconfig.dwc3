@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+config USB_DWC3_CORE
+	bool
+	help
+	  Shared Synopsys DWC3 core mode/PHY init (Linux dwc3/core.c aligned).
+	  Selected by UHC_DWC3 (host) and/or UDC_DWC3 (gadget).
+
+if USB_DWC3_CORE
+
+module = USB_DWC3_CORE
+module-str = dwc3_core
+default-count = 1
+source "subsys/logging/Kconfig.template.log_config"
+
+endif

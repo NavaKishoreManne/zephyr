@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+config UDC_DWC3
+	bool "Synopsys DWC3 USB device controller (gadget)"
+	default y
+	depends on DT_HAS_SNPS_DWC3_UDC_ENABLED
+	select USB_DWC3_CORE
+	select UDC_DRIVER_HAS_HIGH_SPEED_SUPPORT
+	help
+	  USB gadget driver for Synopsys DWC3 (Linux dwc3_gadget aligned).
+	  Endpoint and event handling are required for Mass Storage; see
+	  drivers/usb/udc/udc_dwc3.c. Use with subsys/usb/device_next and
+	  USBD_MSC_CLASS.
+
+if UDC_DWC3
+
+config UDC_DWC3_EP0_MPS
+	int "Control endpoint 0 max packet size"
+	default 64
+	help
+	  Full-speed and high-speed control MPS (bytes).
+
+module = UDC_DWC3
+module-str = udc_dwc3
+default-count = 1
+source "subsys/logging/Kconfig.template.log_config"
+
+endif

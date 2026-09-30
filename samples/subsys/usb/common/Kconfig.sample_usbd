@@ -21,6 +21,20 @@ config SAMPLE_USBD_PRODUCT
 	help
 	  USB device sample product stringa.
 
+config SAMPLE_USBD_USE_FIXED_SERIAL
+	bool "Use fixed USB serial number string"
+	default y if !HWINFO
+	help
+	  Use SAMPLE_USBD_SERIAL_NUMBER instead of HWINFO for the iSerialNumber
+	  string. Enable on boards without a hwinfo device-id backend.
+
+config SAMPLE_USBD_SERIAL_NUMBER
+	string "Fixed USB serial number string"
+	default "000000000000"
+	depends on SAMPLE_USBD_USE_FIXED_SERIAL
+	help
+	  ASCII serial string exposed in USB string descriptor index iSerialNumber.
+
 config SAMPLE_USBD_VID
 	hex "USB device sample Vendor ID"
 	default 0x2fe3

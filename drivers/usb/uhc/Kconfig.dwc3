@@ -5,10 +5,11 @@ config UHC_DWC3
 	bool "Synopsys DWC3 xHCI USB Host Controller driver"
 	default y
 	depends on DT_HAS_SNPS_DWC3_ENABLED
+	select USB_DWC3_CORE
 	help
 	  Synopsys DesignWare USB3 DRD controller in xHCI host mode.
 	  Devicetree instances with ``dr-mode = "peripheral"`` are ignored by
-	  this driver.
+	  this driver (use ``snps,dwc3-udc`` for gadget mode).
 	  Bulk and control paths follow xHCI ring management; optional Xilinx/AMD
 	  USB2 wrapper tuning via a second `reg` entry named `usb2_wrapper`
 
@@ -37,4 +38,4 @@ config UHC_DWC3_BULK_FLOW_LOG
 	default n
 	help
 	  INFO logs for bulk EP state, Configure Endpoint drop+add, and enqueue
-	  recovery on integrated DWC3+xHCI (often paired with MSC BOT flow logging).
+	  recovery on integrated DWC3+xHCI (use with CONFIG_USBH_MSC_FLOW_LOG).

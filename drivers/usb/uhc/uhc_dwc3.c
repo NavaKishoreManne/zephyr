@@ -256,8 +256,8 @@ static int uhc_dwc3_enable(const struct device *dev)
 
 	cfg->irq_enable_func(dev);
 
-	LOG_INF("xHCI: running N_PORTS=%u max_link_speed=%u", (unsigned int)priv->max_ports,
-		(unsigned int)priv->max_link_speed);
+	LOG_INF("xHCI: running N_PORTS=%u max_link_speed=%u",
+		(unsigned int)priv->max_ports, (unsigned int)priv->max_link_speed);
 
 	LOG_DBG("xHCI controller running with interrupts enabled");
 
@@ -656,201 +656,209 @@ static int uhc_dwc3_ep0_enqueue(const struct device *dev, struct uhc_transfer *c
 				struct uhc_dwc3_data *priv, struct xhci_dev_slot *slot)
 {
 	struct xhci_ring *ring = &slot->ep0_ring;
-	struct usb_setup_packet *setup = (struct usb_setup_packet *)xfer->setup_pkt;
-	uint16_t wLength = sys_le16_to_cpu(setup->wLength);
-	bool has_data = (wLength > 0);
-	bool dir_in = (setup->bmRequestType & 0x80) != 0;
+		struct usb_setup_packet *setup = (struct usb_setup_packet *)xfer->setup_pkt;
+		uint16_t wLength = sys_le16_to_cpu(setup->wLength);
+		bool has_data = (wLength > 0);
+		bool dir_in = (setup->bmRequestType & 0x80) != 0;
 
-	xhci_ep0_ring_sync_from_hw(priv, slot);
+		xhci_ep0_ring_sync_from_hw(priv, slot);
 
-	if (!xhci_ep0_ring_verify_dequeue_matches_sw(priv, slot)) {
-		LOG_WRN("EP0 HW/SW dequeue mismatch before TD "
-			"(bmReqType=0x%02x bReq=0x%02x) — abort enqueue",
-			setup->bmRequestType, setup->bRequest);
-		xfer->err = -EIO;
-		uhc_xfer_return(dev, xfer, xfer->err);
-		return 0;
-	}
-
-	/* Control transfer: Setup → [Data] → Status */
-	/* IN data stage: discard stale cache lines before the device DMAs in. */
-	if (has_data && xfer->buf && dir_in) {
-		dwc3_dma_invalidate(xfer->buf->data, wLength);
-	}
-
-	xhci_ring_link_trb_begin_td(ring);
-
-	/* Setup TRB */
-	unsigned int pcs_setup;
-	struct xhci_trb *trb_setup = xhci_ring_enqueue(ring, &pcs_setup);
-
-	memcpy(&trb_setup->param_lo, xfer->setup_pkt, 8);
-	trb_setup->status = XHCI_TRB_LEN(8) | XHCI_TRB_INTR_TARGET(0);
-	{
-		uint16_t mps = slot->ep0_max_packet;
-		uint32_t td_sz;
-		uint32_t trt;
-
-		if (mps == 0U) {
-			mps = 64U;
+		if (!xhci_ep0_ring_verify_dequeue_matches_sw(priv, slot)) {
+			LOG_WRN("EP0 HW/SW dequeue mismatch before TD "
+				"(bmReqType=0x%02x bReq=0x%02x) — abort enqueue",
+				setup->bmRequestType, setup->bRequest);
+			xfer->err = -EIO;
+			uhc_xfer_return(dev, xfer, xfer->err);
+			return 0;
 		}
 
-		td_sz = ep0_td_size_packets_after_setup(wLength, mps);
-		trt = XHCI_TRB_TRT_NO_DATA;
-		if (has_data) {
-			trt = dir_in ? XHCI_TRB_TRT_IN : XHCI_TRB_TRT_OUT;
+		/* Control transfer: Setup → [Data] → Status */
+		/* IN data stage: discard stale cache lines before the device DMAs in. */
+		if (has_data && xfer->buf && dir_in) {
+			dwc3_dma_invalidate(xfer->buf->data, wLength);
 		}
 
-		trb_setup->status |= XHCI_TRB_TD_SIZE(td_sz);
+		xhci_ring_link_trb_begin_td(ring);
 
-		/* xHCI §4.11.2 / xHCI: CHAIN on every TRB except the last (IOC). */
-		trb_setup->control = XHCI_TRB_TYPE(XHCI_TRB_SETUP) | XHCI_TRB_IDT |
-				     XHCI_TRB_TRT(trt) | XHCI_TRB_CHAIN |
-				     (pcs_setup ? XHCI_TRB_CYCLE : 0);
+		/* Setup TRB */
+		unsigned int pcs_setup;
+		struct xhci_trb *trb_setup = xhci_ring_enqueue(ring, &pcs_setup);
 
-		UHC_DWC3_DBG("ep0 ctrl ep=0x%02x type=0x%02x req=0x%02x wVal=0x%04x "
-			     "wLen=%u ep0_mps=%u/%u setup_TD_SIZE=%u enq=%u cyc=%u",
-			     xfer->ep, setup->bmRequestType, setup->bRequest,
-			     sys_le16_to_cpu(setup->wValue), wLength, slot->ep0_max_packet, mps,
-			     td_sz, (unsigned int)ring->enqueue, (unsigned int)pcs_setup);
-	}
+		memcpy(&trb_setup->param_lo, xfer->setup_pkt, 8);
+		trb_setup->status = XHCI_TRB_LEN(8) | XHCI_TRB_INTR_TARGET(0);
+		{
+			uint16_t mps = slot->ep0_max_packet;
+			uint32_t td_sz;
+			uint32_t trt;
 
-	xhci_ring_td_link_chain_continue(ring);
+			if (mps == 0U) {
+				mps = 64U;
+			}
 
-	struct xhci_trb *trb_data = NULL;
+			td_sz = ep0_td_size_packets_after_setup(wLength, mps);
+			trt = XHCI_TRB_TRT_NO_DATA;
+			if (has_data) {
+				trt = dir_in ? XHCI_TRB_TRT_IN : XHCI_TRB_TRT_OUT;
+			}
 
-	if (has_data && xfer->buf) {
-		unsigned int pcs_data;
-		uint64_t buf_phys = xhci_dma_addr(xfer->buf->data);
+			trb_setup->status |= XHCI_TRB_TD_SIZE(td_sz);
 
-		trb_data = xhci_ring_enqueue(ring, &pcs_data);
-		trb_data->param_lo = (uint32_t)buf_phys;
-		trb_data->param_hi = (uint32_t)(buf_phys >> 32);
-		trb_data->status =
-			XHCI_TRB_LEN(wLength) | XHCI_TRB_TD_SIZE(0) | XHCI_TRB_INTR_TARGET(0);
-		trb_data->control = XHCI_TRB_TYPE(XHCI_TRB_DATA) | (dir_in ? XHCI_TRB_DIR_IN : 0) |
-				    XHCI_TRB_CHAIN | (pcs_data ? XHCI_TRB_CYCLE : 0);
+			/* xHCI §4.11.2 / xHCI: CHAIN on every TRB except the last (IOC). */
+			trb_setup->control = XHCI_TRB_TYPE(XHCI_TRB_SETUP) | XHCI_TRB_IDT |
+					     XHCI_TRB_TRT(trt) | XHCI_TRB_CHAIN |
+					     (pcs_setup ? XHCI_TRB_CYCLE : 0);
+
+			UHC_DWC3_DBG("ep0 ctrl ep=0x%02x type=0x%02x req=0x%02x wVal=0x%04x "
+				     "wLen=%u ep0_mps=%u/%u setup_TD_SIZE=%u enq=%u cyc=%u",
+				     xfer->ep, setup->bmRequestType, setup->bRequest,
+				     sys_le16_to_cpu(setup->wValue), wLength, slot->ep0_max_packet,
+				     mps, td_sz, (unsigned int)ring->enqueue,
+				     (unsigned int)pcs_setup);
+		}
 
 		xhci_ring_td_link_chain_continue(ring);
-	}
 
-	/* Status TRB (last in TD: no CHAIN; IOC) */
-	unsigned int pcs_status;
-	struct xhci_trb *trb_status = xhci_ring_enqueue(ring, &pcs_status);
+		struct xhci_trb *trb_data = NULL;
 
-	trb_status->param_lo = 0;
-	trb_status->param_hi = 0;
-	trb_status->status = XHCI_TRB_TD_SIZE(0) | XHCI_TRB_INTR_TARGET(0);
-	/* xHCI_queue_ctrl_tx: Status IN unless data stage was device-to-host. */
-	uint32_t status_dir = has_data ? (dir_in ? 0U : XHCI_TRB_DIR_IN) : XHCI_TRB_DIR_IN;
+		if (has_data && xfer->buf) {
+			unsigned int pcs_data;
+			uint64_t buf_phys = xhci_dma_addr(xfer->buf->data);
 
-	trb_status->control = XHCI_TRB_TYPE(XHCI_TRB_STATUS) | XHCI_TRB_IOC | status_dir |
-			      (pcs_status ? XHCI_TRB_CYCLE : 0);
+			trb_data = xhci_ring_enqueue(ring, &pcs_data);
+			trb_data->param_lo = (uint32_t)buf_phys;
+			trb_data->param_hi = (uint32_t)(buf_phys >> 32);
+			trb_data->status = XHCI_TRB_LEN(wLength) | XHCI_TRB_TD_SIZE(0) |
+					   XHCI_TRB_INTR_TARGET(0);
+			trb_data->control = XHCI_TRB_TYPE(XHCI_TRB_DATA) |
+					    (dir_in ? XHCI_TRB_DIR_IN : 0) | XHCI_TRB_CHAIN |
+					    (pcs_data ? XHCI_TRB_CYCLE : 0);
 
-	xhci_ring_td_link_chain_continue(ring);
+			xhci_ring_td_link_chain_continue(ring);
+		}
 
-	if (has_data && xfer->buf && !dir_in) {
-		dwc3_dma_flush(xfer->buf->data, wLength);
-	}
+		/* Status TRB (last in TD: no CHAIN; IOC) */
+		unsigned int pcs_status;
+		struct xhci_trb *trb_status = xhci_ring_enqueue(ring, &pcs_status);
 
-	/* TRBs + link TRB must reach RAM before EP doorbell (cf. xhci_send_command). */
-	xhci_flush_ep0_td(ring, trb_setup, trb_data, trb_status);
+		trb_status->param_lo = 0;
+		trb_status->param_hi = 0;
+		trb_status->status = XHCI_TRB_TD_SIZE(0) | XHCI_TRB_INTR_TARGET(0);
+		/* xHCI_queue_ctrl_tx: Status IN unless data stage was device-to-host. */
+		uint32_t status_dir = has_data ? (dir_in ? 0U : XHCI_TRB_DIR_IN) : XHCI_TRB_DIR_IN;
 
-	UHC_DWC3_DBG("TD built trbs=%d status_DIR_IN=%u enq=%u cyc=%u", (trb_data != NULL) ? 3 : 2,
-		     (unsigned int)((status_dir & XHCI_TRB_DIR_IN) != 0U),
-		     (unsigned int)ring->enqueue, (unsigned int)(ring->cycle_state & 1U));
+		trb_status->control = XHCI_TRB_TYPE(XHCI_TRB_STATUS) | XHCI_TRB_IOC | status_dir |
+				      (pcs_status ? XHCI_TRB_CYCLE : 0);
 
-	UHC_DWC3_DBG("EP submit: ep=0x%02x ep_id=%u ring=ep0", xfer->ep,
-		     (unsigned int)XHCI_DCI_DEFAULT_CONTROL);
-	/*
-	 * xfer_sem is capped at 1. A completion that runs when no thread is
-	 * waiting only increments count if count < limit; a second completion
-	 * is then a no-op. Reset immediately before each EP0 doorbell so this TD
-	 * always pairs with a fresh take (helps GET_DESCRIPTOR(CONFIGURATION)
-	 * after SET_CONFIGURATION on integrated DWC3+xHCI).
-	 */
-	k_sem_reset(&slot->xfer_sem);
+		xhci_ring_td_link_chain_continue(ring);
 
-	slot->ep0_active_xfer = xfer;
+		if (has_data && xfer->buf && !dir_in) {
+			dwc3_dma_flush(xfer->buf->data, wLength);
+		}
 
-	ring_ep_doorbell(priv, xfer->udev->slot_id, XHCI_DCI_DEFAULT_CONTROL);
+		/* TRBs + link TRB must reach RAM before EP doorbell (cf. xhci_send_command). */
+		xhci_flush_ep0_td(ring, trb_setup, trb_data, trb_status);
 
-	if (dwc3_xfer_sem_take_ep0(dev, priv, slot, K_MSEC(5000)) != 0) {
-		struct xhci_ep_ctx *ep0_dbg;
+		UHC_DWC3_DBG("TD built trbs=%d status_DIR_IN=%u enq=%u cyc=%u",
+			     (trb_data != NULL) ? 3 : 2,
+			     (unsigned int)((status_dir & XHCI_TRB_DIR_IN) != 0U),
+			     (unsigned int)ring->enqueue, (unsigned int)(ring->cycle_state & 1U));
 
-		LOG_ERR("EP0 xfer timeout — no transfer event? "
-			"(has_data=%d dir_in=%d; check DB ep_id vs ep0 ring)",
-			has_data, dir_in);
+		UHC_DWC3_DBG("EP submit: ep=0x%02x ep_id=%u ring=ep0", xfer->ep,
+			     (unsigned int)XHCI_DCI_DEFAULT_CONTROL);
+		/*
+		 * xfer_sem is capped at 1. A completion that runs when no thread is
+		 * waiting only increments count if count < limit; a second completion
+		 * is then a no-op. Reset immediately before each EP0 doorbell so this TD
+		 * always pairs with a fresh take (helps GET_DESCRIPTOR(CONFIGURATION)
+		 * after SET_CONFIGURATION on integrated DWC3+xHCI).
+		 */
+		k_sem_reset(&slot->xfer_sem);
 
-		dwc3_dma_invalidate(slot->dev_ctx, 2048);
-		ep0_dbg = xhci_slot_output_ep_ctx(slot, priv, XHCI_DCI_DEFAULT_CONTROL);
-		LOG_ERR("EP0 timeout diag: ctx deq=0x%016llx ep_info=0x%08x "
-			"STATE=%u | sw_enq=%u sw_cyc=%u link_CHAIN=%u | slot=%u "
-			"doorbell_dci=%u",
-			(unsigned long long)ep0_dbg->deq, ep0_dbg->ep_info,
-			(unsigned int)xhci_ep_ctx_ep_state(ep0_dbg->ep_info),
-			(unsigned int)ring->enqueue, (unsigned int)(ring->cycle_state & 1U),
-			(unsigned int)((ring->trbs[ring->num_trbs - 1U].control & XHCI_TRB_CHAIN) !=
-				       0U),
-			(unsigned int)xfer->udev->slot_id, (unsigned int)XHCI_DCI_DEFAULT_CONTROL);
-		LOG_ERR("EP0 timeout: ep_info2=0x%08x tx_info=0x%08x", ep0_dbg->ep_info2,
-			ep0_dbg->tx_info);
-		(void)xhci_cancel_ep_xfer(priv, slot, XHCI_DCI_DEFAULT_CONTROL, xfer, -ETIMEDOUT);
-		if (slot->ep0_active_xfer == xfer) {
-			xfer->err = -ETIMEDOUT;
+		slot->ep0_active_xfer = xfer;
+
+		ring_ep_doorbell(priv, xfer->udev->slot_id, XHCI_DCI_DEFAULT_CONTROL);
+
+		if (dwc3_xfer_sem_take_ep0(dev, priv, slot, K_MSEC(5000)) != 0) {
+			struct xhci_ep_ctx *ep0_dbg;
+
+			LOG_ERR("EP0 xfer timeout — no transfer event? "
+				"(has_data=%d dir_in=%d; check DB ep_id vs ep0 ring)",
+				has_data, dir_in);
+
+			dwc3_dma_invalidate(slot->dev_ctx, 2048);
+			ep0_dbg = xhci_slot_output_ep_ctx(slot, priv, XHCI_DCI_DEFAULT_CONTROL);
+			LOG_ERR("EP0 timeout diag: ctx deq=0x%016llx ep_info=0x%08x "
+				"STATE=%u | sw_enq=%u sw_cyc=%u link_CHAIN=%u | slot=%u "
+				"doorbell_dci=%u",
+				(unsigned long long)ep0_dbg->deq, ep0_dbg->ep_info,
+				(unsigned int)xhci_ep_ctx_ep_state(ep0_dbg->ep_info),
+				(unsigned int)ring->enqueue, (unsigned int)(ring->cycle_state & 1U),
+				(unsigned int)((ring->trbs[ring->num_trbs - 1U].control &
+						XHCI_TRB_CHAIN) != 0U),
+				(unsigned int)xfer->udev->slot_id,
+				(unsigned int)XHCI_DCI_DEFAULT_CONTROL);
+			LOG_ERR("EP0 timeout: ep_info2=0x%08x tx_info=0x%08x", ep0_dbg->ep_info2,
+				ep0_dbg->tx_info);
+			(void)xhci_cancel_ep_xfer(priv, slot, XHCI_DCI_DEFAULT_CONTROL, xfer,
+						  -ETIMEDOUT);
+			if (slot->ep0_active_xfer == xfer) {
+				xfer->err = -ETIMEDOUT;
+			} else {
+				xfer->err = slot->xfer_result;
+			}
 		} else {
 			xfer->err = slot->xfer_result;
+			if (xfer->buf && dir_in && slot->xfer_result == 0) {
+				uint32_t lenfield = slot->xfer_length & 0xffffffU;
+				uint32_t got = xhci_in_bytes_from_event(wLength, lenfield,
+									slot->xfer_comp_code);
+
+				dwc3_dma_invalidate(xfer->buf->data, got);
+				net_buf_add(xfer->buf, got);
+			}
 		}
-	} else {
-		xfer->err = slot->xfer_result;
-		if (xfer->buf && dir_in && slot->xfer_result == 0) {
-			uint32_t lenfield = slot->xfer_length & 0xffffffU;
-			uint32_t got =
-				xhci_in_bytes_from_event(wLength, lenfield, slot->xfer_comp_code);
 
-			dwc3_dma_invalidate(xfer->buf->data, got);
-			net_buf_add(xfer->buf, got);
+		slot->ep0_active_xfer = NULL;
+
+		if (xfer->err == 0) {
+			UHC_DWC3_DBG("EP0 xfer OK COMP=%u lenfield=%u", slot->xfer_comp_code,
+				     (unsigned int)(slot->xfer_length & 0xffffffU));
 		}
-	}
 
-	slot->ep0_active_xfer = NULL;
+		/* FS: xhci_check_maxpacket if bMaxPacketSize0 != initial guess (64) */
+		if (xfer->err == 0 && has_data && dir_in && xfer->buf != NULL &&
+		    setup->bRequest == USB_SREQ_GET_DESCRIPTOR &&
+		    USB_REQTYPE_GET_TYPE(setup->bmRequestType) == USB_REQTYPE_TYPE_STANDARD &&
+		    wLength >= 8U && wLength <= 64U &&
+		    ((setup->wValue >> 8) & 0xffU) == USB_DESC_DEVICE &&
+		    (setup->wValue & 0xffU) == 0U && xfer->buf->len >= 8U) {
+			uint8_t mps0 = xfer->buf->data[7];
 
-	if (xfer->err == 0) {
-		UHC_DWC3_DBG("EP0 xfer OK COMP=%u lenfield=%u", slot->xfer_comp_code,
-			     (unsigned int)(slot->xfer_length & 0xffffffU));
-	}
-
-	/* FS: xhci_check_maxpacket if bMaxPacketSize0 != initial guess (64) */
-	if (xfer->err == 0 && has_data && dir_in && xfer->buf != NULL &&
-	    setup->bRequest == USB_SREQ_GET_DESCRIPTOR &&
-	    USB_REQTYPE_GET_TYPE(setup->bmRequestType) == USB_REQTYPE_TYPE_STANDARD &&
-	    wLength >= 8U && wLength <= 64U && ((setup->wValue >> 8) & 0xffU) == USB_DESC_DEVICE &&
-	    (setup->wValue & 0xffU) == 0U && xfer->buf->len >= 8U) {
-		uint8_t mps0 = xfer->buf->data[7];
-
-		if (priv->port_speed == XHCI_SPEED_FULL && mps0 != 64U && mps0 != 0U &&
-		    (mps0 == 8U || mps0 == 16U || mps0 == 32U)) {
-			(void)xhci_evaluate_ep0_mps(priv, slot, mps0);
+			if (priv->port_speed == XHCI_SPEED_FULL && mps0 != 64U && mps0 != 0U &&
+			    (mps0 == 8U || mps0 == 16U || mps0 == 32U)) {
+				(void)xhci_evaluate_ep0_mps(priv, slot, mps0);
+			}
+			xhci_ep0_verify_mps_matches(priv, slot, mps0,
+						    "GET_DESCRIPTOR(8) vs EP0 ctx");
 		}
-		xhci_ep0_verify_mps_matches(priv, slot, mps0, "GET_DESCRIPTOR(8) vs EP0 ctx");
-	}
 
-	/*
-	 * HS (and FS after 8-byte read): re-commit EP0 via Evaluate Context after
-	 * full device descriptor. FS path may have already updated MPS from byte 7;
-	 * issuing Evaluate again with current ep0_max_packet refreshes the xHC.
-	 */
-	if (xfer->err == 0 && has_data && dir_in && xfer->buf != NULL &&
-	    setup->bRequest == USB_SREQ_GET_DESCRIPTOR &&
-	    USB_REQTYPE_GET_TYPE(setup->bmRequestType) == USB_REQTYPE_TYPE_STANDARD &&
-	    wLength >= 18U && wLength <= 64U && ((setup->wValue >> 8) & 0xffU) == USB_DESC_DEVICE &&
-	    (setup->wValue & 0xffU) == 0U && xfer->buf->len >= 18U) {
-		int er = xhci_evaluate_ep0_mps(priv, slot, slot->ep0_max_packet);
+		/*
+		 * HS (and FS after 8-byte read): re-commit EP0 via Evaluate Context after
+		 * full device descriptor. FS path may have already updated MPS from byte 7;
+		 * issuing Evaluate again with current ep0_max_packet refreshes the xHC.
+		 */
+		if (xfer->err == 0 && has_data && dir_in && xfer->buf != NULL &&
+		    setup->bRequest == USB_SREQ_GET_DESCRIPTOR &&
+		    USB_REQTYPE_GET_TYPE(setup->bmRequestType) == USB_REQTYPE_TYPE_STANDARD &&
+		    wLength >= 18U && wLength <= 64U &&
+		    ((setup->wValue >> 8) & 0xffU) == USB_DESC_DEVICE &&
+		    (setup->wValue & 0xffU) == 0U && xfer->buf->len >= 18U) {
+			int er = xhci_evaluate_ep0_mps(priv, slot, slot->ep0_max_packet);
 
-		if (er != 0) {
-			LOG_WRN("Evaluate Context after GET_DESCRIPTOR(18) failed: %d", er);
+			if (er != 0) {
+				LOG_WRN("Evaluate Context after GET_DESCRIPTOR(18) failed: %d", er);
+			}
 		}
-	}
 
 	uhc_xfer_return(dev, xfer, xfer->err);
 	return 0;
@@ -862,351 +870,364 @@ static int uhc_dwc3_bulk_enqueue(const struct device *dev, struct uhc_transfer *
 	/* Bulk / interrupt transfer (EP1+). EP0 must use control path. */
 	const struct uhc_dwc3_config *cfg = dev->config;
 
-	__ASSERT(USB_EP_GET_IDX(xfer->ep) != 0U, "EP0 is control-only; host uses 0x00/0x80");
+		__ASSERT(USB_EP_GET_IDX(xfer->ep) != 0U,
+			 "EP0 is control-only; host uses 0x00/0x80");
 
-	bool dir_in = USB_EP_DIR_IS_IN(xfer->ep);
-	uint32_t len = 0U;
+		bool dir_in = USB_EP_DIR_IS_IN(xfer->ep);
+		uint32_t len = 0U;
 
-	if (xfer->buf != NULL) {
-		len = (uint32_t)xfer->buf->len;
-		if (len == 0U) {
-			len = (uint32_t)net_buf_frags_len(xfer->buf);
-		}
-		/*
-		 * Bulk IN: host stack often submits with buf->len == 0 (no net_buf_add
-		 * before doorbell). frags_len is 0 for a single empty fragment; use the
-		 * buffer's usable capacity. Completion then net_buf_add(got) — do not
-		 * pre-fill len to the max or completion would double-count.
-		 */
-		if (len == 0U && dir_in) {
-			len = (uint32_t)net_buf_tailroom(xfer->buf);
-		}
-	}
-
-	/* xHCI DCI: EP n OUT = 2n, EP n IN = 2n+1 (n >= 1) */
-	uint8_t ep_num = USB_EP_GET_IDX(xfer->ep);
-	uint8_t dci = ep_num * 2U + (dir_in ? 1U : 0U);
-	struct xhci_ring *ring = &slot->ep_bulk_rings[dci];
-
-	if (ring->trbs == NULL) {
-		LOG_ERR("DCI %u ring not configured (Configure Endpoint first)", (unsigned int)dci);
-		xfer->err = -ENODEV;
-		uhc_xfer_return(dev, xfer, xfer->err);
-		return 0;
-	}
-
-	if (len == 0U) {
-		LOG_ERR("bulk/interrupt xfer len=0 (ep=0x%02x)", xfer->ep);
-		xfer->err = -EINVAL;
-		uhc_xfer_return(dev, xfer, xfer->err);
-		return 0;
-	}
-
-	if (slot->bulk_active_xfer[dci] != NULL) {
-		LOG_ERR("bulk DCI%u: xfer already active (ep=0x%02x)", (unsigned int)dci, xfer->ep);
-		xfer->err = -EBUSY;
-		uhc_xfer_return(dev, xfer, xfer->err);
-		return 0;
-	}
-
-	if (xhci_dwc3_bulk_queue_prologue(priv, slot, dci) != 0) {
-		LOG_ERR("bulk DCI%u: queue prologue failed (ep=0x%02x)", (unsigned int)dci,
-			xfer->ep);
-		xfer->err = -EIO;
-		uhc_xfer_return(dev, xfer, xfer->err);
-		return 0;
-	}
-
-	{
-		uint32_t ep_st = uhc_dwc3_xhci_read_ep_state(priv, slot, dci);
-
-		UHC_DWC3_BULK_FLOW_INF("uhc_flow: bulk enqueue DCI%u ep=0x%02x EP_STATE=%u",
-				       (unsigned int)dci, xfer->ep, ep_st);
-
-		if (ep_st == XHCI_EP_CTX_EP_STATE_STOPPED) {
+		if (xfer->buf != NULL) {
+			len = (uint32_t)xfer->buf->len;
+			if (len == 0U) {
+				len = (uint32_t)net_buf_frags_len(xfer->buf);
+			}
 			/*
-			 * xHCI §4.9.2: after Set TR Dequeue the endpoint stays
-			 * Stopped until the next doorbell — that is expected.
+			 * Bulk IN: host stack often submits with buf->len == 0 (no net_buf_add
+			 * before doorbell). frags_len is 0 for a single empty fragment; use the
+			 * buffer's usable capacity. Completion then net_buf_add(got) — do not
+			 * pre-fill len to the max or completion would double-count.
 			 */
-			LOG_DBG("bulk DCI%u STOPPED before queue — Set TR Dequeue",
+			if (len == 0U && dir_in) {
+				len = (uint32_t)net_buf_tailroom(xfer->buf);
+			}
+		}
+
+		/* xHCI DCI: EP n OUT = 2n, EP n IN = 2n+1 (n >= 1) */
+		uint8_t ep_num = USB_EP_GET_IDX(xfer->ep);
+		uint8_t dci = ep_num * 2U + (dir_in ? 1U : 0U);
+		struct xhci_ring *ring = &slot->ep_bulk_rings[dci];
+
+		if (ring->trbs == NULL) {
+			LOG_ERR("DCI %u ring not configured (Configure Endpoint first)",
 				(unsigned int)dci);
-			if (xhci_dwc3_bulk_recover_ep(priv, slot, dci) != 0) {
-				xfer->err = -EIO;
-				uhc_xfer_return(dev, xfer, xfer->err);
-				return 0;
-			}
-			ep_st = uhc_dwc3_xhci_read_ep_state(priv, slot, dci);
+			xfer->err = -ENODEV;
+			uhc_xfer_return(dev, xfer, xfer->err);
+			return 0;
 		}
 
-		if (ep_st != XHCI_EP_CTX_EP_STATE_RUNNING &&
-		    ep_st != XHCI_EP_CTX_EP_STATE_STOPPED && xfer->udev != NULL &&
-		    xfer->udev->cfg_desc != NULL) {
-			const bool force_drop_add =
-				xhci_plat_quirk(&cfg->xhci_plat, XHCI_QUIRK_BULK_FORCE_DROP_ADD);
-
-			LOG_WRN("bulk DCI%u EP_STATE=%u — %s Configure "
-				"Endpoint drop+add",
-				(unsigned int)dci, ep_st, force_drop_add ? "force" : "skip");
-			if (force_drop_add &&
-			    xhci_bulk_eps_reconfigure_drop_add(priv, xfer->udev, true) == 0) {
-				(void)xhci_dwc3_bulk_queue_prologue(priv, slot, dci);
-				ep_st = uhc_dwc3_xhci_read_ep_state(priv, slot, dci);
-				UHC_DWC3_BULK_FLOW_INF("uhc_flow: bulk enqueue DCI%u "
-						       "after force drop+add EP_STATE=%u",
-						       (unsigned int)dci, ep_st);
-			}
+		if (len == 0U) {
+			LOG_ERR("bulk/interrupt xfer len=0 (ep=0x%02x)", xfer->ep);
+			xfer->err = -EINVAL;
+			uhc_xfer_return(dev, xfer, xfer->err);
+			return 0;
 		}
 
-		if (ep_st != XHCI_EP_CTX_EP_STATE_RUNNING &&
-		    ep_st != XHCI_EP_CTX_EP_STATE_STOPPED) {
-			LOG_ERR("bulk DCI%u EP_STATE=%u, reject queue", (unsigned int)dci, ep_st);
+		if (slot->bulk_active_xfer[dci] != NULL) {
+			LOG_ERR("bulk DCI%u: xfer already active (ep=0x%02x)", (unsigned int)dci,
+				xfer->ep);
+			xfer->err = -EBUSY;
+			uhc_xfer_return(dev, xfer, xfer->err);
+			return 0;
+		}
+
+		if (xhci_dwc3_bulk_queue_prologue(priv, slot, dci) != 0) {
+			LOG_ERR("bulk DCI%u: queue prologue failed (ep=0x%02x)", (unsigned int)dci,
+				xfer->ep);
 			xfer->err = -EIO;
 			uhc_xfer_return(dev, xfer, xfer->err);
 			return 0;
 		}
-	}
 
-	uint32_t trb_len = len;
-	uint32_t trb_dma_len = len;
-	void *out_dma_ptr = xfer->buf->data;
-	bool bulk_in_staging = false;
-	uint8_t *bulk_in_bounce = NULL;
+		{
+			uint32_t ep_st = uhc_dwc3_xhci_read_ep_state(priv, slot, dci);
 
-	if (!dir_in) {
-		uint64_t ap = xhci_dma_addr(out_dma_ptr);
+			UHC_DWC3_BULK_FLOW_INF("uhc_flow: bulk enqueue DCI%u ep=0x%02x EP_STATE=%u",
+					       (unsigned int)dci, xfer->ep, ep_st);
 
-		if ((ap & 63ULL) != 0ULL) {
-			if (trb_len > (uint32_t)CONFIG_UHC_DWC3_BULK_OUT_STAGING_BUFSZ) {
-				LOG_ERR("bulk OUT staging: trb_len %u > STAGING_BUFSZ %u",
-					(unsigned int)trb_len,
-					(unsigned int)CONFIG_UHC_DWC3_BULK_OUT_STAGING_BUFSZ);
-				xfer->err = -E2BIG;
+			if (ep_st == XHCI_EP_CTX_EP_STATE_STOPPED) {
+				/*
+				 * xHCI §4.9.2: after Set TR Dequeue the endpoint stays
+				 * Stopped until the next doorbell — that is expected.
+				 */
+				LOG_DBG("bulk DCI%u STOPPED before queue — Set TR Dequeue",
+					(unsigned int)dci);
+				if (xhci_dwc3_bulk_recover_ep(priv, slot, dci) != 0) {
+					xfer->err = -EIO;
+					uhc_xfer_return(dev, xfer, xfer->err);
+					return 0;
+				}
+				ep_st = uhc_dwc3_xhci_read_ep_state(priv, slot, dci);
+			}
+
+			if (ep_st != XHCI_EP_CTX_EP_STATE_RUNNING &&
+			    ep_st != XHCI_EP_CTX_EP_STATE_STOPPED && xfer->udev != NULL &&
+			    xfer->udev->cfg_desc != NULL) {
+				const bool force_drop_add = xhci_plat_quirk(
+					&cfg->xhci_plat, XHCI_QUIRK_BULK_FORCE_DROP_ADD);
+
+				LOG_WRN("bulk DCI%u EP_STATE=%u — %s Configure "
+					"Endpoint drop+add",
+					(unsigned int)dci, ep_st,
+					force_drop_add ? "force" : "skip");
+				if (force_drop_add && xhci_bulk_eps_reconfigure_drop_add(
+							      priv, xfer->udev, true) == 0) {
+					(void)xhci_dwc3_bulk_queue_prologue(priv, slot, dci);
+					ep_st = uhc_dwc3_xhci_read_ep_state(priv, slot, dci);
+					UHC_DWC3_BULK_FLOW_INF("uhc_flow: bulk enqueue DCI%u "
+							       "after force drop+add EP_STATE=%u",
+							       (unsigned int)dci, ep_st);
+				}
+			}
+
+			if (ep_st != XHCI_EP_CTX_EP_STATE_RUNNING &&
+			    ep_st != XHCI_EP_CTX_EP_STATE_STOPPED) {
+				LOG_ERR("bulk DCI%u EP_STATE=%u — reject queue",
+					(unsigned int)dci, ep_st);
+				xfer->err = -EIO;
 				uhc_xfer_return(dev, xfer, xfer->err);
 				return 0;
 			}
-			memcpy(priv->bulk_out_staging, xfer->buf->data, len);
-			out_dma_ptr = priv->bulk_out_staging;
-			UHC_DWC3_DBG("bulk OUT 64-byte DMA staging (was phys 0x%016llx len=%u)",
-				     (unsigned long long)ap, (unsigned int)len);
 		}
-	}
 
-	if (dir_in) {
-		uint64_t ap = xhci_dma_addr(xfer->buf->data);
-		const bool bulk_in_misaligned = (ap & 63ULL) != 0ULL;
-		/*
-		 * Some integrated wrappers require driver-owned bounce
-		 * buffers for bulk IN (direct net_buf DMA is unsafe).
-		 */
-		const bool bulk_in_force_staging =
-			xhci_plat_quirk(&cfg->xhci_plat, XHCI_QUIRK_BULK_IN_STAGING);
+		uint32_t trb_len = len;
+		uint32_t trb_dma_len = len;
+		void *out_dma_ptr = xfer->buf->data;
+		bool bulk_in_staging = false;
+		uint8_t *bulk_in_bounce = NULL;
 
-		if (bulk_in_force_staging || bulk_in_misaligned) {
-			if (len > 64U) {
-				if (len > UHC_DWC3_BULK_IN_DATABUF_SZ) {
-					LOG_ERR("bulk IN staging: len %u > databuf %u",
-						(unsigned int)len,
-						(unsigned int)UHC_DWC3_BULK_IN_DATABUF_SZ);
+		if (!dir_in) {
+			uint64_t ap = xhci_dma_addr(out_dma_ptr);
+
+			if ((ap & 63ULL) != 0ULL) {
+				if (trb_len > (uint32_t)CONFIG_UHC_DWC3_BULK_OUT_STAGING_BUFSZ) {
+					LOG_ERR("bulk OUT staging: trb_len %u > STAGING_BUFSZ %u",
+						(unsigned int)trb_len,
+						(unsigned int)
+							CONFIG_UHC_DWC3_BULK_OUT_STAGING_BUFSZ);
 					xfer->err = -E2BIG;
 					uhc_xfer_return(dev, xfer, xfer->err);
 					return 0;
 				}
-				bulk_in_bounce = priv->bulk_in_databuf;
-			} else {
-				bulk_in_bounce = priv->bulk_in_smallbuf;
+				memcpy(priv->bulk_out_staging, xfer->buf->data, len);
+				out_dma_ptr = priv->bulk_out_staging;
+				UHC_DWC3_DBG(
+					"bulk OUT 64-byte DMA staging (was phys 0x%016llx len=%u)",
+					(unsigned long long)ap, (unsigned int)len);
 			}
-			out_dma_ptr = bulk_in_bounce;
-			bulk_in_staging = true;
-			UHC_DWC3_DBG("bulk IN DMA staging %s "
-				     "(user phys 0x%016llx len=%u)",
-				     bulk_in_force_staging ? "platform" : "misaligned",
-				     (unsigned long long)ap, (unsigned int)len);
 		}
-	}
 
-	uint16_t ep_mps_sz = USB_MPS_EP_SIZE(xfer->mps);
+		if (dir_in) {
+			uint64_t ap = xhci_dma_addr(xfer->buf->data);
+			const bool bulk_in_misaligned = (ap & 63ULL) != 0ULL;
+			/*
+			 * Some integrated wrappers require driver-owned bounce
+			 * buffers for bulk IN (direct net_buf DMA is unsafe).
+			 */
+			const bool bulk_in_force_staging =
+				xhci_plat_quirk(&cfg->xhci_plat, XHCI_QUIRK_BULK_IN_STAGING);
 
-	if (ep_mps_sz == 0U) {
-		ep_mps_sz = 512U;
-	}
-
-	uint32_t trbs_needed = xhci_bulk_count_trbs_for_td(out_dma_ptr, trb_len, ep_mps_sz, dir_in);
-
-	if (xhci_ring_prepare(ring, trbs_needed) != 0) {
-		LOG_ERR("bulk TD needs %u TRBs (64 KiB boundary); ring=%u",
-			(unsigned int)trbs_needed, (unsigned int)ring->num_trbs);
-		xfer->err = -E2BIG;
-		uhc_xfer_return(dev, xfer, xfer->err);
-		return 0;
-	}
-
-	xhci_ring_link_trb_begin_td(ring);
-
-	slot->bulk_urb[dci].td.start_trb = &ring->trbs[ring->enqueue];
-	slot->bulk_urb[dci].td.node.next = NULL;
-	sys_slist_append(&ring->td_list, &slot->bulk_urb[dci].td.node);
-
-	struct xhci_trb *last_trb = NULL;
-	unsigned int bulk_td_start_cycle = ring->cycle_state & 1U;
-	struct xhci_trb *bulk_td_start_trb = &ring->trbs[ring->enqueue];
-	bool bulk_td_first_trb = true;
-
-	if (ring->enqueue != ring->dequeue) {
-		LOG_WRN("bulk DCI%u enqueue/dequeue mismatch before TD "
-			"(enq=%u deq=%u) — prologue bug",
-			(unsigned int)dci, (unsigned int)ring->enqueue,
-			(unsigned int)ring->dequeue);
-	}
-
-	{
-		uint32_t run = 0U;
-		uint32_t remaining = trb_len;
-		unsigned int bulk_trb_seq = 0U;
-
-		while (remaining > 0U) {
-			uint32_t chunk = xhci_bulk_next_chunk_len(out_dma_ptr, run, remaining,
-								  ep_mps_sz, dir_in);
-			uint64_t chunk_phys = xhci_dma_addr((uint8_t *)out_dma_ptr + run);
-			bool more = (chunk < remaining);
-			unsigned int pcs;
-			struct xhci_trb *t = xhci_ring_queue_trb(ring, &pcs);
-
-			xhci_ring_td_link_chain_continue(ring);
-
-			last_trb = t;
-
-			uint32_t td_rem =
-				xhci_bulk_td_size_remainder(run, chunk, trb_len, ep_mps_sz, more);
-
-			t->param_lo = (uint32_t)chunk_phys;
-			t->param_hi = (uint32_t)(chunk_phys >> 32);
-			t->status = XHCI_TRB_LEN(chunk) | XHCI_TRB_TD_SIZE(td_rem) |
-				    XHCI_TRB_INTR_TARGET(0);
-
-			uint32_t ctl = XHCI_TRB_TYPE(XHCI_TRB_NORMAL);
-
-			if (more) {
-				ctl |= XHCI_TRB_CHAIN;
-			} else {
-				ctl |= XHCI_TRB_IOC;
+			if (bulk_in_force_staging || bulk_in_misaligned) {
+				if (len > 64U) {
+					if (len > UHC_DWC3_BULK_IN_DATABUF_SZ) {
+						LOG_ERR("bulk IN staging: len %u > databuf %u",
+							(unsigned int)len,
+							(unsigned int)UHC_DWC3_BULK_IN_DATABUF_SZ);
+						xfer->err = -E2BIG;
+						uhc_xfer_return(dev, xfer, xfer->err);
+						return 0;
+					}
+					bulk_in_bounce = priv->bulk_in_databuf;
+				} else {
+					bulk_in_bounce = priv->bulk_in_smallbuf;
+				}
+				out_dma_ptr = bulk_in_bounce;
+				bulk_in_staging = true;
+				UHC_DWC3_DBG("bulk IN DMA staging %s "
+					     "(user phys 0x%016llx len=%u)",
+					     bulk_in_force_staging ? "platform" : "misaligned",
+					     (unsigned long long)ap, (unsigned int)len);
 			}
-			if (dir_in) {
-				ctl |= XHCI_TRB_ISP;
-			}
+		}
 
-			t->control = ctl;
-			t->control &= ~XHCI_TRB_CYCLE;
+		uint16_t ep_mps_sz = USB_MPS_EP_SIZE(xfer->mps);
 
-			run += chunk;
-			remaining -= chunk;
+		if (ep_mps_sz == 0U) {
+			ep_mps_sz = 512U;
+		}
 
-			if (xfer->buf && !dir_in && chunk > 0U) {
-				dwc3_dma_flush_aligned((uint8_t *)out_dma_ptr + (run - chunk),
-						       chunk);
-			}
+		uint32_t trbs_needed =
+			xhci_bulk_count_trbs_for_td(out_dma_ptr, trb_len, ep_mps_sz, dir_in);
 
-			dwc3_dma_flush_aligned(t, sizeof(*t));
-			dwc3_dma_flush_aligned(&ring->trbs[ring->num_trbs - 1U],
-					       sizeof(struct xhci_trb));
-			if (!bulk_td_first_trb) {
-				t->control |= (pcs != 0U) ? XHCI_TRB_CYCLE : 0U;
-				xhci_flush_bulk_td(ring, t);
-			}
-			bulk_td_first_trb = false;
+		if (xhci_ring_prepare(ring, trbs_needed) != 0) {
+			LOG_ERR("bulk TD needs %u TRBs (64 KiB boundary); ring=%u",
+				(unsigned int)trbs_needed, (unsigned int)ring->num_trbs);
+			xfer->err = -E2BIG;
+			uhc_xfer_return(dev, xfer, xfer->err);
+			return 0;
+		}
 
-			{
-				char ctx[48];
-				unsigned int idx = bulk_trb_seq++;
+		xhci_ring_link_trb_begin_td(ring);
 
-				snprintk(ctx, sizeof(ctx), "bulk %s #%u chunk=%u rem_td=%u",
-					 dir_in ? "IN" : "OUT", idx, (unsigned int)chunk,
-					 (unsigned int)remaining);
-				xhci_dbg_log_normal_trb(t, ctx);
-				if (trbs_needed > 1U && dir_in && (idx == 0U || !more)) {
-					UHC_DWC3_DBG("bulk IN multi-TRB TRB%u: len=%u "
-						     "TD_SIZE=%u CH=%u IOC=%u ISP=%u",
-						     idx, (unsigned int)chunk, (unsigned int)td_rem,
-						     (t->control & XHCI_TRB_CHAIN) ? 1U : 0U,
-						     (t->control & XHCI_TRB_IOC) ? 1U : 0U,
-						     (t->control & XHCI_TRB_ISP) ? 1U : 0U);
+		slot->bulk_urb[dci].td.start_trb = &ring->trbs[ring->enqueue];
+		slot->bulk_urb[dci].td.node.next = NULL;
+		sys_slist_append(&ring->td_list, &slot->bulk_urb[dci].td.node);
+
+		struct xhci_trb *last_trb = NULL;
+		unsigned int bulk_td_start_cycle = ring->cycle_state & 1U;
+		struct xhci_trb *bulk_td_start_trb = &ring->trbs[ring->enqueue];
+		bool bulk_td_first_trb = true;
+
+		if (ring->enqueue != ring->dequeue) {
+			LOG_WRN("bulk DCI%u enqueue/dequeue mismatch before TD "
+				"(enq=%u deq=%u) — prologue bug",
+				(unsigned int)dci, (unsigned int)ring->enqueue,
+				(unsigned int)ring->dequeue);
+		}
+
+		{
+			uint32_t run = 0U;
+			uint32_t remaining = trb_len;
+			unsigned int bulk_trb_seq = 0U;
+
+			while (remaining > 0U) {
+				uint32_t chunk = xhci_bulk_next_chunk_len(
+					out_dma_ptr, run, remaining, ep_mps_sz, dir_in);
+				uint64_t chunk_phys = xhci_dma_addr((uint8_t *)out_dma_ptr + run);
+				bool more = (chunk < remaining);
+				unsigned int pcs;
+				struct xhci_trb *t = xhci_ring_queue_trb(ring, &pcs);
+
+				xhci_ring_td_link_chain_continue(ring);
+
+				last_trb = t;
+
+				uint32_t td_rem = xhci_bulk_td_size_remainder(run, chunk, trb_len,
+									      ep_mps_sz, more);
+
+				t->param_lo = (uint32_t)chunk_phys;
+				t->param_hi = (uint32_t)(chunk_phys >> 32);
+				t->status = XHCI_TRB_LEN(chunk) | XHCI_TRB_TD_SIZE(td_rem) |
+					    XHCI_TRB_INTR_TARGET(0);
+
+				uint32_t ctl = XHCI_TRB_TYPE(XHCI_TRB_NORMAL);
+
+				if (more) {
+					ctl |= XHCI_TRB_CHAIN;
+				} else {
+					ctl |= XHCI_TRB_IOC;
+				}
+				if (dir_in) {
+					ctl |= XHCI_TRB_ISP;
+				}
+
+				t->control = ctl;
+				t->control &= ~XHCI_TRB_CYCLE;
+
+				run += chunk;
+				remaining -= chunk;
+
+				if (xfer->buf && !dir_in && chunk > 0U) {
+					dwc3_dma_flush_aligned(
+						(uint8_t *)out_dma_ptr + (run - chunk), chunk);
+				}
+
+				dwc3_dma_flush_aligned(t, sizeof(*t));
+				dwc3_dma_flush_aligned(&ring->trbs[ring->num_trbs - 1U],
+						       sizeof(struct xhci_trb));
+				if (!bulk_td_first_trb) {
+					t->control |= (pcs != 0U) ? XHCI_TRB_CYCLE : 0U;
+					xhci_flush_bulk_td(ring, t);
+				}
+				bulk_td_first_trb = false;
+
+				{
+					char ctx[48];
+					unsigned int idx = bulk_trb_seq++;
+
+					snprintk(ctx, sizeof(ctx), "bulk %s #%u chunk=%u rem_td=%u",
+						 dir_in ? "IN" : "OUT", idx, (unsigned int)chunk,
+						 (unsigned int)remaining);
+					xhci_dbg_log_normal_trb(t, ctx);
+					if (trbs_needed > 1U && dir_in && (idx == 0U || !more)) {
+						UHC_DWC3_DBG("bulk IN multi-TRB TRB%u: len=%u "
+							     "TD_SIZE=%u CH=%u IOC=%u ISP=%u",
+							     idx, (unsigned int)chunk,
+							     (unsigned int)td_rem,
+							     (t->control & XHCI_TRB_CHAIN) ? 1U
+											   : 0U,
+							     (t->control & XHCI_TRB_IOC) ? 1U : 0U,
+							     (t->control & XHCI_TRB_ISP) ? 1U : 0U);
+					}
 				}
 			}
 		}
-	}
 
-	if (xfer->buf && dir_in && len > 0U) {
-		/*
-		 * Before the xHC DMA-writes into the buffer: flush+invalidate so no
-		 * dirty/stale cache lines cause COMP_USB_TRANSACTION_ERROR or corrupt data.
-		 * (Invalidate-only was insufficient on some AArch64 + device-memory paths.)
-		 */
-		if (bulk_in_staging && bulk_in_bounce != NULL) {
-			dwc3_dma_prep_rx(bulk_in_bounce, trb_dma_len);
-		} else {
-			dwc3_dma_prep_rx(xfer->buf->data, trb_dma_len);
+		if (xfer->buf && dir_in && len > 0U) {
+			/*
+			 * Before the xHC DMA-writes into the buffer: flush+invalidate so no
+			 * dirty/stale cache lines cause COMP_USB_TRANSACTION_ERROR or corrupt data.
+			 * (Invalidate-only was insufficient on some AArch64 + device-memory paths.)
+			 */
+			if (bulk_in_staging && bulk_in_bounce != NULL) {
+				dwc3_dma_prep_rx(bulk_in_bounce, trb_dma_len);
+			} else {
+				dwc3_dma_prep_rx(xfer->buf->data, trb_dma_len);
+			}
 		}
-	}
 
-	if (trbs_needed > 1U) {
-		UHC_DWC3_DBG("bulk TD split: %u TRBs (total=%u start_phys=0x%016llx)",
-			     (unsigned int)trbs_needed, (unsigned int)trb_len,
-			     (unsigned long long)xhci_dma_addr(out_dma_ptr));
-		if (dir_in) {
-			UHC_DWC3_DBG("bulk IN multi-TRB: TD_SIZE xhci_td_remainder; ISP=%s",
-				     "all Normals");
+		if (trbs_needed > 1U) {
+			UHC_DWC3_DBG("bulk TD split: %u TRBs (total=%u start_phys=0x%016llx)",
+				     (unsigned int)trbs_needed, (unsigned int)trb_len,
+				     (unsigned long long)xhci_dma_addr(out_dma_ptr));
+			if (dir_in) {
+				UHC_DWC3_DBG("bulk IN multi-TRB: TD_SIZE xhci_td_remainder; ISP=%s",
+					     "all Normals");
+			}
 		}
-	}
 
-	if (!dir_in) {
-		dwc3_dma_flush_aligned(out_dma_ptr, trb_dma_len);
-	}
+		if (!dir_in) {
+			dwc3_dma_flush_aligned(out_dma_ptr, trb_dma_len);
+		}
 
-	UHC_DWC3_DBG("EP submit: ep=0x%02x DCI=%u ring=per-ep", xfer->ep, (unsigned int)dci);
+		UHC_DWC3_DBG("EP submit: ep=0x%02x DCI=%u ring=per-ep", xfer->ep,
+			     (unsigned int)dci);
 
 #if IS_ENABLED(CONFIG_UHC_DWC3_DEBUG)
-	if (!dir_in && last_trb != NULL) {
-		uint32_t dw3 = last_trb->control;
-		uint32_t trb_type = XHCI_TRB_FIELD_TO_TYPE(dw3);
-		unsigned int ioc = (dw3 & XHCI_TRB_IOC) ? 1U : 0U;
-		unsigned int isp = (dw3 & XHCI_TRB_ISP) ? 1U : 0U;
-		unsigned int cyc = (dw3 & XHCI_TRB_CYCLE) ? 1U : 0U;
-		unsigned int next_pcs = (unsigned int)(ring->cycle_state & 1U);
+		if (!dir_in && last_trb != NULL) {
+			uint32_t dw3 = last_trb->control;
+			uint32_t trb_type = XHCI_TRB_FIELD_TO_TYPE(dw3);
+			unsigned int ioc = (dw3 & XHCI_TRB_IOC) ? 1U : 0U;
+			unsigned int isp = (dw3 & XHCI_TRB_ISP) ? 1U : 0U;
+			unsigned int cyc = (dw3 & XHCI_TRB_CYCLE) ? 1U : 0U;
+			unsigned int next_pcs = (unsigned int)(ring->cycle_state & 1U);
 
-		UHC_DWC3_DBG("bulk OUT last Normal TRB DW3=0x%08x decode: "
-			     "TRB_TYPE=%u (Normal=%u) IOC=%u ISP=%u CYCLE=%u | "
-			     "next_slot_pcs=%u trbs_in_td=%u",
-			     dw3, trb_type, (unsigned int)XHCI_TRB_NORMAL, ioc, isp, cyc, next_pcs,
-			     (unsigned int)trbs_needed);
-	}
+			UHC_DWC3_DBG("bulk OUT last Normal TRB DW3=0x%08x decode: "
+				     "TRB_TYPE=%u (Normal=%u) IOC=%u ISP=%u CYCLE=%u | "
+				     "next_slot_pcs=%u trbs_in_td=%u",
+				     dw3, trb_type, (unsigned int)XHCI_TRB_NORMAL, ioc, isp, cyc,
+				     next_pcs, (unsigned int)trbs_needed);
+		}
 #endif
 
-	/* in-flight URB: one in-flight TD per DCI; completion in event path. */
-	slot->bulk_urb[dci].td.trb_count = (trbs_needed > 255U) ? 255U : (uint8_t)trbs_needed;
-	slot->bulk_urb[dci].td.start_trb = bulk_td_start_trb;
-	slot->bulk_urb[dci].td.start_cycle = bulk_td_start_cycle;
+		/* in-flight URB: one in-flight TD per DCI; completion in event path. */
+		slot->bulk_urb[dci].td.trb_count =
+			(trbs_needed > 255U) ? 255U : (uint8_t)trbs_needed;
+		slot->bulk_urb[dci].td.start_trb = bulk_td_start_trb;
+		slot->bulk_urb[dci].td.start_cycle = bulk_td_start_cycle;
 
-	if (last_trb != NULL) {
-		slot->bulk_expect_ioc_trb_phys[dci] =
-			xhci_bulk_td_ioc_phys(ring, &slot->bulk_urb[dci].td);
-		slot->bulk_td_trb_count[dci] = slot->bulk_urb[dci].td.trb_count;
-	} else {
-		slot->bulk_expect_ioc_trb_phys[dci] = 0ULL;
-		slot->bulk_td_trb_count[dci] = 0U;
-	}
+		if (last_trb != NULL) {
+			slot->bulk_expect_ioc_trb_phys[dci] =
+				xhci_bulk_td_ioc_phys(ring, &slot->bulk_urb[dci].td);
+			slot->bulk_td_trb_count[dci] = slot->bulk_urb[dci].td.trb_count;
+		} else {
+			slot->bulk_expect_ioc_trb_phys[dci] = 0ULL;
+			slot->bulk_td_trb_count[dci] = 0U;
+		}
 
-	if (last_trb != NULL) {
-		xhci_flush_bulk_td(ring, last_trb);
-	}
+		if (last_trb != NULL) {
+			xhci_flush_bulk_td(ring, last_trb);
+		}
 
-	slot->bulk_active_xfer[dci] = xfer;
-	slot->bulk_urb[dci].xfer = xfer;
-	slot->bulk_urb[dci].req_len = len;
-	slot->bulk_urb[dci].trb_dma_len = trb_dma_len;
-	slot->bulk_urb[dci].dir_in = dir_in;
-	slot->bulk_urb[dci].in_staging = bulk_in_staging;
+		slot->bulk_active_xfer[dci] = xfer;
+		slot->bulk_urb[dci].xfer = xfer;
+		slot->bulk_urb[dci].req_len = len;
+		slot->bulk_urb[dci].trb_dma_len = trb_dma_len;
+		slot->bulk_urb[dci].dir_in = dir_in;
+		slot->bulk_urb[dci].in_staging = bulk_in_staging;
 
-	xhci_bulk_giveback_first_trb(priv, ring, bulk_td_start_trb, bulk_td_start_cycle,
-				     slot->bulk_urb[dci].td.trb_count, xfer->udev->slot_id, dci);
+		xhci_bulk_giveback_first_trb(priv, ring, bulk_td_start_trb, bulk_td_start_cycle,
+					     slot->bulk_urb[dci].td.trb_count, xfer->udev->slot_id,
+					     dci);
 
 	/* async UHC submit(): async — finish_td + giveback in event handler. */
 	return 0;
@@ -1616,11 +1637,11 @@ static int uhc_dwc3_preinit(const struct device *dev)
 		    (.usb2_wrapper = {0}))
 
 #define UHC_DWC3_IS_HOST(n)                                                                        \
-	COND_CODE_1(DT_NODE_HAS_PROP(DT_DRV_INST(n), dr_mode),                                    \
-		    (DT_ENUM_HAS_VALUE(DT_DRV_INST(n), dr_mode, host)), (1))
+	(!DT_NODE_HAS_PROP(DT_DRV_INST(n), dr_mode) ||                                            \
+	 DT_ENUM_HAS_VALUE(DT_DRV_INST(n), dr_mode, host))
 
 #define UHC_DWC3_DEVICE_DEFINE(n)                                                                  \
-	COND_CODE_1(UHC_DWC3_IS_HOST(n), (                                                         \
+	COND_CODE_1(UHC_DWC3_IS_HOST(n), (                                                          \
 	static void uhc_dwc3_irq_enable_##n(const struct device *dev)                              \
 	{                                                                                          \
 		IRQ_CONNECT(DT_INST_IRQN(n), DT_INST_IRQ(n, priority), uhc_dwc3_isr,               \

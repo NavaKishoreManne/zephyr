@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  Synopsys DesignWare USB3 DRD Controller in xHCI host mode.
+  Synopsys DesignWare USB3 DRD Controller.
 
-  Use ``dr-mode = "host"`` (default) with the UHC driver. ``peripheral`` and
-  ``otg`` nodes are ignored by the host driver.
+  Use ``dr-mode = "host"`` (default) with the UHC driver (xHCI). For USB gadget
+  (Mass Storage device class), use compatible ``snps,dwc3-udc`` and the UDC
+  driver — Linux ``dwc3_gadget``, not xHCI.
 
   MMIO is mapped by the driver via DEVICE_MMIO (see drivers/usb/uhc/uhc_dwc3.c):
   the `core` register block holds the integrated DWC3 + xHCI registers; an optional
@@ -24,8 +25,8 @@ properties:
       - otg
     default: host
     description: |
-      Dual-role mode (Synopsys DWC3 binding). Only ``host`` is handled by the
-      ``snps,dwc3`` UHC driver.
+      Dual-role mode (Linux dwc3 binding). Only ``host`` is handled by the
+      ``snps,dwc3`` UHC driver. Gadget uses ``snps,dwc3-udc``.
 
   reg:
     required: true

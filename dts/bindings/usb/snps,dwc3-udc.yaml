@@ -1,0 +1,55 @@
+# Copyright (c) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Synopsys DesignWare USB3 DRD controller in USB device (gadget) mode.
+
+  Linux analogue: ``dwc3`` with ``dr_mode = USB_DR_MODE_PERIPHERAL`` and
+  ``dwc3_gadget`` + function drivers (for example ``f_mass_storage``).
+
+  In Zephyr, bind ``usbd`` + ``USBD_MSC_CLASS`` and ``USBD_DEFINE_MSC_LUN``
+  to a ``disk_access`` volume. Register layout matches ``snps,dwc3`` host nodes.
+
+compatible: "snps,dwc3-udc"
+
+include: [usb-controller.yaml, base.yaml]
+
+properties:
+  reg:
+    required: true
+
+  reg-names:
+    type: string-array
+    description: |
+      Same as ``snps,dwc3``: ``core`` MMIO is required; optional ``usb2_wrapper``.
+
+  interrupts:
+    required: true
+
+  snps,dis-u2-susphy-quirk:
+    type: boolean
+    description: |
+      Clear U2 suspend-PHY during gadget init (Linux dwc3 binding). On integrated
+      Versal/ZynqMP wrappers the driver applies this by default when omitted.
+
+  snps,dis-u3-susphy-quirk:
+    type: boolean
+    description: |
+      Clear U3 suspend-PHY during gadget init. Applied by default on integrated
+      wrappers when omitted.
+
+  snps,quirk-frame-length-adjustment:
+    type: int
+    description: |
+      GFLADJ 30 MHz field (Linux ``snps,quirk-frame-length-adjustment``). Default
+      0x20 on integrated wrappers when omitted.
+
+  zephyr,maximum-speed:
+    type: string
+    enum:
+      - high-speed
+      - full-speed
+      - super-speed
+    description: |
+      Cap reported by the UDC before connect; link speed after ConnectDone comes
+      from DSTS.

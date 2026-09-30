@@ -49,31 +49,11 @@ static void dwc3_xilinx_usb2_phy_rst_mask(mm_reg_t usb2_wrapper_base, bool mask)
 	dwc3_xilinx_usb2_writel(usb2_wrapper_base, VERSAL_USB2_PHY_RST, reg);
 }
 
-#define DWC3_XILINX_GFLADJ_WRITABLE(fadj30mhz)                                                     \
-	(((fadj30mhz) & DWC3_GFLADJ_30MHZ_MASK) | (0x800U << 8))
-
-static void dwc3_xilinx_apply_gfladj_host(mm_reg_t dwc3_base, uint32_t fladj30mhz)
-{
-	uint32_t before = dwc3_readl(dwc3_base, DWC3_GFLADJ);
-	uint32_t reg = (before & ~DWC3_GFLADJ_WRITABLE_MASK) |
-		       (DWC3_XILINX_GFLADJ_WRITABLE(fladj30mhz) & DWC3_GFLADJ_WRITABLE_MASK);
-	uint32_t after;
-
-	if (reg == before) {
-		UHC_DWC3_DBG("GFLADJ already xHCI-aligned: 0x%08x", before);
-		return;
-	}
-
-	dwc3_writel(dwc3_base, DWC3_GFLADJ, reg);
-	after = dwc3_readl(dwc3_base, DWC3_GFLADJ);
-	UHC_DWC3_DBG("GFLADJ tune before=0x%08x after=0x%08x", before, after);
-}
-
 /*
- * Synopsys DWC3 GFLADJ: 30 MHz field + SDBND_SEL only (gadget path).
+ * Linux dwc3_frame_length_adjustment(): 30 MHz field + SDBND_SEL only.
  * Do not program REFCLK_FLADJ here (ref-clk platforms use dwc3_ref_clk_period).
  */
-static void dwc3_xilinx_apply_gfladj_gadget(mm_reg_t dwc3_base, uint32_t fladj30mhz)
+static void dwc3_xilinx_apply_gfladj(mm_reg_t dwc3_base, uint32_t fladj30mhz)
 {
 	uint32_t before = dwc3_readl(dwc3_base, DWC3_GFLADJ);
 	uint32_t reg = before;
@@ -100,11 +80,8 @@ static void dwc3_xilinx_apply_guctl1_host(mm_reg_t dwc3_base)
 {
 	uint32_t guctl1 = dwc3_readl(dwc3_base, DWC3_GUCTL1);
 
-	if ((guctl1 & DWC3_GUCTL1_DEV_L1_EXIT_BY_HW) != 0U) {
-		return;
-	}
-
 	guctl1 |= DWC3_GUCTL1_DEV_L1_EXIT_BY_HW;
+	guctl1 |= DWC3_GUCTL1_RESUME_OPMODE_HS_HOST;
 	dwc3_writel(dwc3_base, DWC3_GUCTL1, guctl1);
 }
 
@@ -179,7 +156,7 @@ void dwc3_xilinx_hs_phy_setup(mm_reg_t dwc3_base)
 	reg = dwc3_readl(dwc3_base, DWC3_GUSB2PHYCFG(0));
 	reg &= ~(DWC3_GUSB2PHYCFG_PHYIF_MASK | DWC3_GUSB2PHYCFG_USBTRDTIM_MASK);
 	reg |= DWC3_GUSB2PHYCFG_PHYIF(UTMI_PHYIF_8_BIT) |
-	       DWC3_GUSB2PHYCFG_USBTRDTIM(USBTRDTIM_UTMI_8_BIT);
+	      DWC3_GUSB2PHYCFG_USBTRDTIM(USBTRDTIM_UTMI_8_BIT);
 	reg &= ~DWC3_GUSB2PHYCFG_SUSPHY;
 	reg |= DWC3_GUSB2PHYCFG_ENBLSLPM;
 	dwc3_writel(dwc3_base, DWC3_GUSB2PHYCFG(0), reg);
@@ -215,7 +192,7 @@ void dwc3_xilinx_gadget_tune_post(const struct dwc3_xilinx_config *cfg, mm_reg_t
 	}
 
 	dwc3_xilinx_usb2_phy_rst_mask(usb2_wrapper_base, true);
-	dwc3_xilinx_apply_gfladj_gadget(dwc3_base, fladj30mhz);
+	dwc3_xilinx_apply_gfladj(dwc3_base, fladj30mhz);
 	dwc3_xilinx_apply_jitter_adjust(usb2_wrapper_base, dwc3_base);
 	dwc3_xilinx_apply_guctl1_gadget(dwc3_base);
 	dwc3_xilinx_clear_susphy(cfg, dwc3_base);
@@ -227,10 +204,9 @@ void dwc3_xilinx_gadget_tune_post(const struct dwc3_xilinx_config *cfg, mm_reg_t
 
 	dwc3_xilinx_hs_phy_setup(dwc3_base);
 
-	UHC_DWC3_DBG("xilinx gadget tune GFLADJ=0x%08x GUCTL1=0x%08x GSBUSCFG0=0x%08x",
+	UHC_DWC3_DBG("xilinx gadget tune GFLADJ=0x%08x GUCTL1=0x%08x GSBUSCFG0=0x%08x wrapper=0x%08x",
 		     dwc3_readl(dwc3_base, DWC3_GFLADJ), dwc3_readl(dwc3_base, DWC3_GUCTL1),
-		     dwc3_readl(dwc3_base, DWC3_GSBUSCFG0));
-	UHC_DWC3_DBG("xilinx gadget tune wrapper=0x%08x", (unsigned int)usb2_wrapper_base);
+		     dwc3_readl(dwc3_base, DWC3_GSBUSCFG0), (unsigned int)usb2_wrapper_base);
 }
 
 enum usb_device_speed dwc3_xilinx_resolve_max_speed(mm_reg_t dwc3_base,
@@ -283,7 +259,7 @@ void dwc3_xilinx_host_tune_post(const struct dwc3_xilinx_config *cfg, mm_reg_t d
 	}
 
 	dwc3_xilinx_usb2_phy_rst_mask(usb2_wrapper_base, true);
-	dwc3_xilinx_apply_gfladj_host(dwc3_base, fladj30mhz);
+	dwc3_xilinx_apply_gfladj(dwc3_base, fladj30mhz);
 	dwc3_xilinx_apply_jitter_adjust(usb2_wrapper_base, dwc3_base);
 	dwc3_xilinx_apply_guctl1_host(dwc3_base);
 	dwc3_xilinx_clear_susphy(cfg, dwc3_base);

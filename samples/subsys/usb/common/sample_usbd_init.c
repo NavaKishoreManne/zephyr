@@ -34,7 +34,12 @@ USBD_DEVICE_DEFINE(sample_usbd,
 USBD_DESC_LANG_DEFINE(sample_lang);
 USBD_DESC_MANUFACTURER_DEFINE(sample_mfr, CONFIG_SAMPLE_USBD_MANUFACTURER);
 USBD_DESC_PRODUCT_DEFINE(sample_product, CONFIG_SAMPLE_USBD_PRODUCT);
-IF_ENABLED(CONFIG_HWINFO, (USBD_DESC_SERIAL_NUMBER_DEFINE(sample_sn)));
+#if IS_ENABLED(CONFIG_SAMPLE_USBD_USE_FIXED_SERIAL)
+USBD_DESC_STRING_DEFINE(sample_sn, CONFIG_SAMPLE_USBD_SERIAL_NUMBER,
+			USBD_DUT_STRING_SERIAL_NUMBER);
+#elif IS_ENABLED(CONFIG_HWINFO)
+USBD_DESC_SERIAL_NUMBER_DEFINE(sample_sn);
+#endif
 
 /* doc string instantiation end */
 
@@ -118,13 +123,13 @@ struct usbd_context *sample_usbd_setup_device(usbd_msg_cb_t msg_cb)
 		return NULL;
 	}
 
-	IF_ENABLED(CONFIG_HWINFO, (
-		err = usbd_add_descriptor(&sample_usbd, &sample_sn);
-	))
-	if (err) {
+#if IS_ENABLED(CONFIG_SAMPLE_USBD_USE_FIXED_SERIAL) || IS_ENABLED(CONFIG_HWINFO)
+	err = usbd_add_descriptor(&sample_usbd, &sample_sn);
+	if (err != 0) {
 		LOG_ERR("Failed to initialize SN descriptor (%d)", err);
 		return NULL;
 	}
+#endif
 	/* doc add string descriptor end */
 
 	if (USBD_SUPPORTS_HIGH_SPEED &&
