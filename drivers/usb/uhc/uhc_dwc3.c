@@ -1637,8 +1637,8 @@ static int uhc_dwc3_preinit(const struct device *dev)
 		    (.usb2_wrapper = {0}))
 
 #define UHC_DWC3_IS_HOST(n)                                                                        \
-	(!DT_NODE_HAS_PROP(DT_DRV_INST(n), dr_mode) ||                                            \
-	 DT_ENUM_HAS_VALUE(DT_DRV_INST(n), dr_mode, host))
+	COND_CODE_1(DT_NODE_HAS_PROP(DT_DRV_INST(n), dr_mode),                                    \
+		    (DT_ENUM_HAS_VALUE(DT_DRV_INST(n), dr_mode, host)), (1))
 
 #define UHC_DWC3_DEVICE_DEFINE(n)                                                                  \
 	COND_CODE_1(UHC_DWC3_IS_HOST(n), (                                                          \
